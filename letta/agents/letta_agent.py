@@ -1680,6 +1680,18 @@ class LettaAgent(BaseAgent):
             )
             return persisted_messages, continue_stepping, stop_reason
 
+        persisted_initial_messages: list[Message] = []
+        initial_messages_to_persist: list[Message] = list(initial_messages) if initial_messages else []
+
+        if is_approval and initial_messages_to_persist:
+            persisted_initial_messages = await self.message_manager.create_many_messages_async(
+                initial_messages_to_persist,
+                actor=self.actor,
+                project_id=agent_state.project_id,
+                template_id=agent_state.template_id,
+            )
+            initial_messages_to_persist = []
+
         # 1.  Parse and validate the tool-call envelope
         tool_call_name: str = tool_call.function.name
 
@@ -1708,7 +1720,7 @@ class LettaAgent(BaseAgent):
                 pre_computed_assistant_message_id=pre_computed_assistant_message_id,
                 step_id=step_id,
             )
-            messages_to_persist = (initial_messages or []) + [approval_message]
+            messages_to_persist = initial_messages_to_persist + [approval_message]
             continue_stepping = False
             stop_reason = LettaStopReason(stop_reason=StopReasonType.requires_approval.value)
         else:
@@ -1784,11 +1796,17 @@ class LettaAgent(BaseAgent):
                 step_id=step_id,
                 is_approval_response=is_approval or is_denial,
             )
-            messages_to_persist = (initial_messages or []) + tool_call_messages
+            messages_to_persist = initial_messages_to_persist + tool_call_messages
 
-        persisted_messages = await self.message_manager.create_many_messages_async(
-            messages_to_persist, actor=self.actor, project_id=agent_state.project_id, template_id=agent_state.template_id
-        )
+        persisted_tool_messages: list[Message] = []
+        if messages_to_persist:
+            persisted_tool_messages = await self.message_manager.create_many_messages_async(
+                messages_to_persist,
+                actor=self.actor,
+                project_id=agent_state.project_id,
+                template_id=agent_state.template_id,
+            )
+        persisted_messages = persisted_initial_messages + persisted_tool_messages
 
         if run_id:
             await self.job_manager.add_messages_to_job_async(
